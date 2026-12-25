@@ -54,6 +54,27 @@ def pdu_length(mbap: bytes) -> int:
     return length - 1
 
 
+def answers(frame: bytes, transaction_id: int | None, unit: int, function: int, count: int) -> bool:
+    """Whether a complete frame is the reply to this read (data or Modbus exception).
+
+    Pass transaction_id None when the transport does not carry one (Sungrow's envelope
+    replaces it), so only unit, function and data length can tell replies apart. A
+    Modbus exception carries no length, so in that case any exception for this function
+    is taken as the answer.
+    """
+    if len(frame) < MBAP_LEN + 2:
+        return False
+    tid, _protocol, _length, reply_unit = struct.unpack(">HHHB", frame[:MBAP_LEN])
+    if transaction_id is not None and tid != transaction_id & 0xFFFF:
+        return False
+    if reply_unit != unit:
+        return False
+    fc = frame[MBAP_LEN]
+    if fc == function | 0x80:
+        return len(frame) == MBAP_LEN + 2
+    return fc == function and frame[MBAP_LEN + 1] == 2 * count and len(frame) == MBAP_LEN + 2 + 2 * count
+
+
 def parse_read_reply(frame: bytes, transaction_id: int, unit: int, function: int, count: int) -> list[int]:
     """Check a complete reply frame and return its register values."""
     if len(frame) < MBAP_LEN + 2:

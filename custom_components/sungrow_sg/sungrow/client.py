@@ -24,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 # Plain key request: transaction 0x6868, unit 0xF7, read input registers 0x0AE7 x 8.
 KEY_REQUEST = b"\x68\x68\x00\x00\x00\x06\xf7\x04\x0a\xe7\x00\x08"
 KEY_REPLY_LEN = 25  # 9-byte reply header + 16-byte public key
+MAX_STRAY_REPLIES = 3  # replies to discard while waiting for the one that answers a read
 
 
 class ConnectionFailed(Exception):
@@ -99,7 +100,7 @@ class SungrowClient:
         tid = next(self._tids)
         request = frame.read_request(tid, self.unit, function, address, count)
         try:
-            reply = await asyncio.wait_for(self._exchange(request, tid), self.timeout)
+            reply = await asyncio.wait_for(self._exchange(request, tid, function, count), self.timeout)
         except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError) as err:
             raise _StaleSocket(repr(err)) from err
         except (OSError, TimeoutError) as err:
@@ -116,16 +117,33 @@ class SungrowClient:
             await self._drop()
             raise
 
-    async def _exchange(self, request: bytes, tid: int) -> bytes:
+    async def _exchange(self, request: bytes, tid: int, function: int, count: int) -> bytes:
+        """Send a request and return the frame that answers it.
+
+        A live SG8K-D dongle occasionally sends a reply that belongs to an earlier
+        request (seen as a 33-register reply to a 5-register read). Such frames are
+        discarded. Encrypted replies carry no transaction id, so they are matched on
+        unit, function and length; plain replies are also matched on transaction id.
+        """
+        assert self._session is not None
+        s = self._session
+        s.writer.write(request if s.envelope is None else s.envelope.seal(request))
+        await s.writer.drain()
+        expected_tid = tid if s.envelope is None else None
+        for _ in range(MAX_STRAY_REPLIES + 1):
+            reply = await self._receive(tid)
+            if frame.answers(reply, expected_tid, self.unit, function, count):
+                return reply
+            _LOGGER.debug("discarding a reply from %s that does not answer this read: %s", self.host, reply.hex())
+        raise frame.FrameError(f"no reply answered the read after {MAX_STRAY_REPLIES} stray replies")
+
+    async def _receive(self, tid: int) -> bytes:
+        """Read one complete reply frame from the session."""
         assert self._session is not None
         s = self._session
         if s.envelope is None:
-            s.writer.write(request)
-            await s.writer.drain()
             mbap = await s.reader.readexactly(frame.MBAP_LEN)
             return mbap + await s.reader.readexactly(frame.pdu_length(mbap))
-        s.writer.write(s.envelope.seal(request))
-        await s.writer.drain()
         header = await s.reader.readexactly(ENVELOPE_HEADER_LEN)
         if header[:2] != ENVELOPE_MAGIC:
             # Seen on a live SG8K-D: after ~30 s idle the dongle forgets the session key and

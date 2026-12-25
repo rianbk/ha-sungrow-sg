@@ -10,9 +10,9 @@ import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from sungrow import FrameError, ModbusError, SungrowClient
-from sungrow.client import KEY_REQUEST
+from sungrow.client import KEY_REQUEST, MAX_STRAY_REPLIES
 from sungrow.crypto import VENDOR_KEY, Envelope, is_encrypting, session_key
-from sungrow.frame import parse_read_reply, read_request
+from sungrow.frame import READ_HOLDING, READ_INPUT, answers, parse_read_reply, read_request
 
 # The fake dongle is a real TCP server on localhost; the HA harness blocks sockets by default.
 pytestmark = pytest.mark.usefixtures("socket_enabled")
@@ -48,8 +48,14 @@ class FakeDongle:
     """A TCP server that behaves like a Sungrow dongle."""
 
     def __init__(
-        self, encrypting: bool, close_after_reply: bool = False, silent: bool = False, forget_key_after: int = 0
+        self,
+        encrypting: bool,
+        close_after_reply: bool = False,
+        silent: bool = False,
+        forget_key_after: int = 0,
+        strays: int = 0,
     ) -> None:
+        self.strays = strays  # stray replies (to another read) sent before the first real reply
         self.forget_key_after = forget_key_after  # like a dongle that drops the key when idle
         self.encrypting = encrypting
         self.close_after_reply = close_after_reply  # like a dongle that drops idle sockets
@@ -71,6 +77,14 @@ class FakeDongle:
     def port(self) -> int:
         assert self.server
         return self.server.sockets[0].getsockname()[1]
+
+    def _take_strays(self, request: bytes) -> list[bytes]:
+        """Replies to an earlier, different read: previous transaction id, 10 registers."""
+        tid, _, _, unit = struct.unpack(">HHHB", request[:7])
+        fc = request[7]
+        stray = reply_for(struct.pack(">HHHB", (tid - 1) & 0xFFFF, 0, 6, unit) + struct.pack(">BHH", fc, 4989, 10))
+        strays, self.strays = [stray] * self.strays, 0
+        return strays
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
@@ -100,14 +114,15 @@ class FakeDongle:
                     d = cipher.decryptor()
                     plain = (d.update(body) + d.finalize())[:length]
                     assert plain[:2] == b"\x68\x68"
-                    answer = reply_for(plain)
-                    pad = 16 - len(answer) % 16
-                    e = cipher.encryptor()
-                    sealed = e.update(b"\x68\x68" + answer[2:] + b"\xff" * pad) + e.finalize()
-                    writer.write(bytes((1, 0, len(answer), pad)) + sealed)
+                    for answer in [*self._take_strays(plain), reply_for(plain)]:
+                        pad = 16 - len(answer) % 16
+                        e = cipher.encryptor()
+                        sealed = e.update(b"\x68\x68" + answer[2:] + b"\xff" * pad) + e.finalize()
+                        writer.write(bytes((1, 0, len(answer), pad)) + sealed)
                 else:
                     rest = await reader.readexactly(8)  # a read request is 12 bytes
-                    writer.write(reply_for(first + rest))
+                    for answer in [*self._take_strays(first + rest), reply_for(first + rest)]:
+                        writer.write(answer)
                 await writer.drain()
                 if self.close_after_reply:
                     break
@@ -240,3 +255,41 @@ async def test_reconnects_when_dongle_forgets_key() -> None:
             assert await client.read_input(4999, 3) == [0x2403, 80, 0]
         await client.close()
         assert dongle.key_requests == 3
+
+
+@pytest.mark.parametrize("encrypting", [True, False])
+async def test_discards_stray_reply(encrypting: bool) -> None:
+    async with FakeDongle(encrypting, strays=1) as dongle:
+        client = SungrowClient("127.0.0.1", dongle.port, timeout=2)
+        try:
+            assert await client.read_input(4999, 3) == [0x2403, 80, 0]
+            assert await client.read_input(4999, 3) == [0x2403, 80, 0]  # stream still in step
+        finally:
+            await client.close()
+        assert dongle.connections == (2 if encrypting else 1)  # no reconnect beyond the handshake
+
+
+@pytest.mark.parametrize("encrypting", [True, False])
+async def test_too_many_stray_replies_is_frame_error(encrypting: bool) -> None:
+    async with FakeDongle(encrypting, strays=MAX_STRAY_REPLIES + 1) as dongle:
+        client = SungrowClient("127.0.0.1", dongle.port, timeout=2)
+        try:
+            with pytest.raises(FrameError, match="stray"):
+                await client.read_input(4999, 3)
+            assert not client.connected
+            assert await client.read_input(4999, 3) == [0x2403, 80, 0]  # recovers on a fresh session
+        finally:
+            await client.close()
+
+
+def test_answers_matches_unit_function_and_length() -> None:
+    request = read_request(7, 1, READ_INPUT, 4999, 3)
+    reply = reply_for(request)
+    assert answers(reply, 7, 1, READ_INPUT, 3)
+    assert answers(reply, None, 1, READ_INPUT, 3)
+    assert not answers(reply, 8, 1, READ_INPUT, 3)
+    assert not answers(reply, None, 2, READ_INPUT, 3)
+    assert not answers(reply, None, 1, READ_HOLDING, 3)
+    assert not answers(reply, None, 1, READ_INPUT, 5)
+    assert not answers(reply[:8], None, 1, READ_INPUT, 3)
+    assert answers(bytes.fromhex("00070000000301840" + "2"), 7, 1, READ_INPUT, 3)  # exception reply
