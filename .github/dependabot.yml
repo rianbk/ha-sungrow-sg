@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # Keep workflow actions current. Python packages are left to security updates only,
+  # because the Home Assistant test harness pins exact versions.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
