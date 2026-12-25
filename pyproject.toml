@@ -1,0 +1,31 @@
+[project]
+name = "ha-sungrow-sg"
+version = "0.0.0"
+description = "Home Assistant integration for Sungrow SG string inverters (encrypted Modbus TCP)"
+requires-python = ">=3.14.2"
+license = "MIT"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "cryptography",
+    "habluetooth==7.1.2",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov>=7.1.0",
+    "pytest-homeassistant-custom-component>=0.13.316",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = [".", "custom_components/sungrow_sg"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+src = ["custom_components/sungrow_sg", "tests"]

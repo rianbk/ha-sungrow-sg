@@ -1,0 +1,69 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to a Sungrow inverter",
+        "description": "Enter the address of the inverter's WiFi dongle. Its Modbus TCP port is usually 502.",
+        "data": {
+          "host": "Host",
+          "port": "Port"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the inverter, for example 192.168.1.50.",
+          "port": "Modbus TCP port."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the inverter. Check the address and that Modbus TCP is enabled on the dongle.",
+      "not_supported": "The device answered, but not like a supported Sungrow SG inverter.",
+      "unknown": "Unexpected error. See the Home Assistant log for details."
+    },
+    "abort": {
+      "already_configured": "This inverter is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_power": { "name": "Power" },
+      "dc_power": { "name": "DC power" },
+      "load_power": { "name": "House load" },
+      "grid_import_power": { "name": "Grid import power" },
+      "grid_export_power": { "name": "Grid export power" },
+      "meter_power": { "name": "Meter power" },
+      "daily_yield": { "name": "Energy today" },
+      "total_yield": { "name": "Total energy" },
+      "daily_export": { "name": "Grid export today" },
+      "total_export": { "name": "Total grid export" },
+      "daily_import": { "name": "Grid import today" },
+      "total_import": { "name": "Total grid import" },
+      "daily_direct_consumption": { "name": "Self-consumption today" },
+      "total_direct_consumption": { "name": "Total self-consumption" },
+      "internal_temperature": { "name": "Internal temperature" },
+      "grid_voltage": { "name": "Grid voltage" },
+      "grid_frequency": { "name": "Grid frequency" },
+      "mppt1_voltage": { "name": "String 1 voltage" },
+      "mppt1_current": { "name": "String 1 current" },
+      "mppt2_voltage": { "name": "String 2 voltage" },
+      "mppt2_current": { "name": "String 2 current" },
+      "power_factor": { "name": "Power factor" },
+      "work_state": {
+        "name": "State",
+        "state": {
+          "run": "Running",
+          "stop": "Stopped",
+          "key_stop": "Key stop",
+          "emergency_stop": "Emergency stop",
+          "standby": "Standby",
+          "initial_standby": "Initial standby",
+          "starting": "Starting",
+          "alarm_run": "Running with alarm",
+          "derating_run": "Running derated",
+          "dispatch_run": "Running dispatched",
+          "fault": "Fault",
+          "communication_fault": "Communication fault"
+        }
+      }
+    }
+  }
+}
