@@ -37,7 +37,7 @@ class SungrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             return await read_all(self.client)
-        except (ConnectionFailed, ModbusError, FrameError, OSError, TimeoutError, ValueError) as err:
+        except (ConnectionFailed, ModbusError, FrameError, OSError, TimeoutError, EOFError, ValueError) as err:
             raise UpdateFailed(f"Error reading inverter: {err}") from err
 
     async def async_shutdown(self) -> None:

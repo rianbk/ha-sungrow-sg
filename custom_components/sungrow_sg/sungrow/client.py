@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from . import frame
 from .crypto import ENVELOPE_HEADER_LEN, Envelope, is_encrypting, session_key
 
+ENVELOPE_MAGIC = b"\x01\x00"  # first two bytes of every encrypted frame
+
 _LOGGER = logging.getLogger(__name__)
 
 # Plain key request: transaction 0x6868, unit 0xF7, read input registers 0x0AE7 x 8.
@@ -25,7 +27,11 @@ KEY_REPLY_LEN = 25  # 9-byte reply header + 16-byte public key
 
 
 class ConnectionFailed(Exception):
-    """The inverter could not be reached or the session could not be set up."""
+    """The inverter could not be reached, stopped answering, or closed the connection."""
+
+
+class _StaleSocket(Exception):
+    """The peer closed the socket; internal, triggers one reconnect for reused sockets."""
 
 
 @dataclass(slots=True)
@@ -70,18 +76,45 @@ class SungrowClient:
 
     async def _read(self, function: int, address: int, count: int) -> list[int]:
         async with self._lock:
-            if not self.connected:
+            reused = self.connected
+            if not reused:
                 await self._connect()
-            tid = next(self._tids)
-            request = frame.read_request(tid, self.unit, function, address, count)
             try:
-                reply = await asyncio.wait_for(self._exchange(request, tid), self.timeout)
-                return frame.parse_read_reply(reply, tid, self.unit, function, count)
-            except frame.ModbusError:
-                raise  # the session is fine; the device refused this read
-            except OSError, TimeoutError, asyncio.IncompleteReadError, frame.FrameError, ValueError:
-                await self._drop()  # the stream may be out of step: start clean next time
-                raise
+                return await self._read_once(function, address, count)
+            except _StaleSocket as err:
+                # WiNet dongles close idle sockets, so a reused socket may already be dead.
+                # Retry once on a fresh connection; a fresh socket failing is a real error.
+                await self._drop()
+                if not reused:
+                    raise ConnectionFailed(f"{self.host}:{self.port} closed the connection: {err}") from err
+                _LOGGER.debug("reused socket to %s was closed (%s); reconnecting", self.host, err)
+                await self._connect()
+                try:
+                    return await self._read_once(function, address, count)
+                except _StaleSocket as err2:
+                    await self._drop()
+                    raise ConnectionFailed(f"{self.host}:{self.port} closed the connection: {err2}") from err2
+
+    async def _read_once(self, function: int, address: int, count: int) -> list[int]:
+        tid = next(self._tids)
+        request = frame.read_request(tid, self.unit, function, address, count)
+        try:
+            reply = await asyncio.wait_for(self._exchange(request, tid), self.timeout)
+        except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError) as err:
+            raise _StaleSocket(repr(err)) from err
+        except (OSError, TimeoutError) as err:
+            await self._drop()
+            raise ConnectionFailed(f"no reply from {self.host}:{self.port}: {err!r}") from err
+        except frame.FrameError, ValueError:
+            await self._drop()  # the stream may be out of step: start clean next time
+            raise
+        try:
+            return frame.parse_read_reply(reply, tid, self.unit, function, count)
+        except frame.ModbusError:
+            raise  # the session is fine; the device refused this read
+        except frame.FrameError:
+            await self._drop()
+            raise
 
     async def _exchange(self, request: bytes, tid: int) -> bytes:
         assert self._session is not None
@@ -94,6 +127,10 @@ class SungrowClient:
         s.writer.write(s.envelope.seal(request))
         await s.writer.drain()
         header = await s.reader.readexactly(ENVELOPE_HEADER_LEN)
+        if header[:2] != ENVELOPE_MAGIC:
+            # Seen on a live SG8K-D: after ~30 s idle the dongle forgets the session key and
+            # answers in plain Modbus (header 6868 0000). The session is dead; reconnect.
+            raise _StaleSocket(f"dongle replied outside the envelope (header {header.hex()})")
         body = await s.reader.readexactly(Envelope.body_length(header))
         return s.envelope.open(header, body, tid.to_bytes(2, "big"))
 

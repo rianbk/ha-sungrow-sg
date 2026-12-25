@@ -1,6 +1,6 @@
 [project]
 name = "ha-sungrow-sg"
-version = "0.1.0"
+version = "0.1.1"
 description = "Home Assistant integration for Sungrow SG string inverters (encrypted Modbus TCP)"
 requires-python = ">=3.14.2"
 license = "MIT"

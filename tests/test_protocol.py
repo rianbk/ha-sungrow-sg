@@ -47,8 +47,13 @@ def reply_for(request: bytes) -> bytes:
 class FakeDongle:
     """A TCP server that behaves like a Sungrow dongle."""
 
-    def __init__(self, encrypting: bool) -> None:
+    def __init__(
+        self, encrypting: bool, close_after_reply: bool = False, silent: bool = False, forget_key_after: int = 0
+    ) -> None:
+        self.forget_key_after = forget_key_after  # like a dongle that drops the key when idle
         self.encrypting = encrypting
+        self.close_after_reply = close_after_reply  # like a dongle that drops idle sockets
+        self.silent = silent  # accepts connections but never answers reads
         self.connections = 0
         self.key_requests = 0
         self.server: asyncio.Server | None = None
@@ -70,6 +75,7 @@ class FakeDongle:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
         cipher = Cipher(algorithms.AES(session_key(PUBLIC_KEY)), modes.ECB())
+        replies = 0
         try:
             while True:
                 first = await reader.readexactly(4)
@@ -80,9 +86,17 @@ class FakeDongle:
                     writer.write(b"\x68\x68\x00\x00\x00\x13\xf7\x04\x10" + key)
                     await writer.drain()
                     continue
+                if self.silent:
+                    await reader.read()  # swallow the request, never answer, wait for close
+                    break
                 if self.encrypting:
                     length, padding = first[2], first[3]
                     body = await reader.readexactly(length + padding)
+                    replies += 1
+                    if self.forget_key_after and replies > self.forget_key_after:
+                        writer.write(bytes.fromhex("686800000003018404"))  # plain, outside the envelope
+                        await writer.drain()
+                        continue
                     d = cipher.decryptor()
                     plain = (d.update(body) + d.finalize())[:length]
                     assert plain[:2] == b"\x68\x68"
@@ -95,6 +109,8 @@ class FakeDongle:
                     rest = await reader.readexactly(8)  # a read request is 12 bytes
                     writer.write(reply_for(first + rest))
                 await writer.drain()
+                if self.close_after_reply:
+                    break
         except asyncio.IncompleteReadError:
             pass
         finally:
@@ -174,3 +190,53 @@ def test_reply_checks() -> None:
         parse_read_reply(good, 1, 1, 4, 3)  # wrong count
     with pytest.raises(ModbusError):
         parse_read_reply(bytes.fromhex("000100000003018404"), 1, 1, 4, 2)
+
+
+@pytest.mark.parametrize("encrypting", [True, False])
+async def test_reconnects_when_dongle_closed_idle_socket(encrypting: bool) -> None:
+    async with FakeDongle(encrypting, close_after_reply=True) as dongle:
+        client = SungrowClient("127.0.0.1", dongle.port, timeout=2)
+        for _ in range(3):  # each read after the first finds the old socket closed
+            assert await client.read_input(4999, 3) == [0x2403, 80, 0]
+        await client.close()
+        assert dongle.key_requests == 3  # one fresh session per read
+
+
+async def test_fresh_socket_closed_is_connection_failed() -> None:
+    """A fresh session that the dongle closes before replying is a real failure, not retried forever."""
+    from sungrow import ConnectionFailed
+
+    async def hang_up(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if await reader.readexactly(len(KEY_REQUEST)) == KEY_REQUEST:
+            writer.write(b"\x68\x68\x00\x00\x00\x13\xf7\x04\x10" + PUBLIC_KEY)
+            await writer.drain()
+        writer.close()  # on the traffic socket: closes as soon as the request arrives
+
+    server = await asyncio.start_server(hang_up, "127.0.0.1", 0)
+    try:
+        client = SungrowClient("127.0.0.1", server.sockets[0].getsockname()[1], timeout=2)
+        with pytest.raises(ConnectionFailed):
+            await client.read_input(4999, 3)
+        assert not client.connected
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_no_reply_times_out_as_connection_failed() -> None:
+    from sungrow import ConnectionFailed
+
+    async with FakeDongle(True, silent=True) as dongle:
+        client = SungrowClient("127.0.0.1", dongle.port, timeout=0.5)
+        with pytest.raises(ConnectionFailed):
+            await client.read_input(4999, 3)
+        assert not client.connected
+
+
+async def test_reconnects_when_dongle_forgets_key() -> None:
+    async with FakeDongle(True, forget_key_after=1) as dongle:
+        client = SungrowClient("127.0.0.1", dongle.port, timeout=2)
+        for _ in range(3):  # every read after the first on a socket gets a plain reply
+            assert await client.read_input(4999, 3) == [0x2403, 80, 0]
+        await client.close()
+        assert dongle.key_requests == 3
