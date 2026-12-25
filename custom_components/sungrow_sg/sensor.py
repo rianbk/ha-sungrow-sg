@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -114,7 +115,22 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(SungrowSensor(coordinator, description) for description in SENSORS)
+    entities: list[SensorEntity] = [SungrowSensor(coordinator, description) for description in SENSORS]
+    if coordinator.uploader is not None:
+        entities.append(PVOutputLastUploadSensor(coordinator))
+    async_add_entities(entities)
+
+
+def _device_info(coordinator: SungrowCoordinator) -> DeviceInfo:
+    data = coordinator.data
+    serial = str(data["serial_number"])
+    return DeviceInfo(
+        identifiers={(DOMAIN, serial)},
+        manufacturer="Sungrow",
+        model=data.get("device_model") or f"Unknown ({data['device_type_code']:#06x})",
+        name=coordinator.config_entry.title,
+        serial_number=serial,
+    )
 
 
 class SungrowSensor(CoordinatorEntity[SungrowCoordinator], SensorEntity):
@@ -126,16 +142,8 @@ class SungrowSensor(CoordinatorEntity[SungrowCoordinator], SensorEntity):
     def __init__(self, coordinator: SungrowCoordinator, description: SungrowSensorDescription) -> None:
         super().__init__(coordinator)
         self.entity_description = description
-        data = coordinator.data
-        serial = str(data["serial_number"])
-        self._attr_unique_id = f"{serial}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, serial)},
-            manufacturer="Sungrow",
-            model=data.get("device_model") or f"Unknown ({data['device_type_code']:#06x})",
-            name=coordinator.config_entry.title,
-            serial_number=serial,
-        )
+        self._attr_unique_id = f"{coordinator.data['serial_number']}_{description.key}"
+        self._attr_device_info = _device_info(coordinator)
 
     @property
     def native_value(self) -> int | float | str | None:
@@ -144,3 +152,31 @@ class SungrowSensor(CoordinatorEntity[SungrowCoordinator], SensorEntity):
         if options is not None and value not in options:
             return None  # an undocumented state code: unknown rather than an invalid option
         return value
+
+
+class PVOutputLastUploadSensor(CoordinatorEntity[SungrowCoordinator], SensorEntity):
+    """When the last PVOutput upload succeeded; the last error, if any, as an attribute."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "pvoutput_last_upload"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: SungrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.data['serial_number']}_pvoutput_last_upload"
+        self._attr_device_info = _device_info(coordinator)
+
+    @property
+    def available(self) -> bool:
+        return True  # reflects the uploader, not whether the inverter answered the last poll
+
+    @property
+    def native_value(self) -> datetime | None:
+        assert self.coordinator.uploader is not None
+        return self.coordinator.uploader.last_upload
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        assert self.coordinator.uploader is not None
+        return {"last_error": self.coordinator.uploader.last_error}

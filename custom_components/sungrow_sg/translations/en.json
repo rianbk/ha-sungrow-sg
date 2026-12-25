@@ -25,28 +25,72 @@
   },
   "entity": {
     "sensor": {
-      "active_power": { "name": "Power" },
-      "dc_power": { "name": "DC power" },
-      "load_power": { "name": "House load" },
-      "grid_import_power": { "name": "Grid import power" },
-      "grid_export_power": { "name": "Grid export power" },
-      "meter_power": { "name": "Meter power" },
-      "daily_yield": { "name": "Energy today" },
-      "total_yield": { "name": "Total energy" },
-      "daily_export": { "name": "Grid export today" },
-      "total_export": { "name": "Total grid export" },
-      "daily_import": { "name": "Grid import today" },
-      "total_import": { "name": "Total grid import" },
-      "daily_direct_consumption": { "name": "Self-consumption today" },
-      "total_direct_consumption": { "name": "Total self-consumption" },
-      "internal_temperature": { "name": "Internal temperature" },
-      "grid_voltage": { "name": "Grid voltage" },
-      "grid_frequency": { "name": "Grid frequency" },
-      "mppt1_voltage": { "name": "String 1 voltage" },
-      "mppt1_current": { "name": "String 1 current" },
-      "mppt2_voltage": { "name": "String 2 voltage" },
-      "mppt2_current": { "name": "String 2 current" },
-      "power_factor": { "name": "Power factor" },
+      "active_power": {
+        "name": "Power"
+      },
+      "dc_power": {
+        "name": "DC power"
+      },
+      "load_power": {
+        "name": "House load"
+      },
+      "grid_import_power": {
+        "name": "Grid import power"
+      },
+      "grid_export_power": {
+        "name": "Grid export power"
+      },
+      "meter_power": {
+        "name": "Meter power"
+      },
+      "daily_yield": {
+        "name": "Energy today"
+      },
+      "total_yield": {
+        "name": "Total energy"
+      },
+      "daily_export": {
+        "name": "Grid export today"
+      },
+      "total_export": {
+        "name": "Total grid export"
+      },
+      "daily_import": {
+        "name": "Grid import today"
+      },
+      "total_import": {
+        "name": "Total grid import"
+      },
+      "daily_direct_consumption": {
+        "name": "Self-consumption today"
+      },
+      "total_direct_consumption": {
+        "name": "Total self-consumption"
+      },
+      "internal_temperature": {
+        "name": "Internal temperature"
+      },
+      "grid_voltage": {
+        "name": "Grid voltage"
+      },
+      "grid_frequency": {
+        "name": "Grid frequency"
+      },
+      "mppt1_voltage": {
+        "name": "String 1 voltage"
+      },
+      "mppt1_current": {
+        "name": "String 1 current"
+      },
+      "mppt2_voltage": {
+        "name": "String 2 voltage"
+      },
+      "mppt2_current": {
+        "name": "String 2 current"
+      },
+      "power_factor": {
+        "name": "Power factor"
+      },
       "work_state": {
         "name": "State",
         "state": {
@@ -63,7 +107,32 @@
           "fault": "Fault",
           "communication_fault": "Communication fault"
         }
+      },
+      "pvoutput_last_upload": {
+        "name": "PVOutput last upload"
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PVOutput upload",
+        "description": "Upload a status to PVOutput every 5 minutes: today's energy and power for generation and consumption, and grid voltage.",
+        "data": {
+          "pvoutput_enabled": "Upload to PVOutput",
+          "pvoutput_api_key": "API key",
+          "pvoutput_system_id": "System ID"
+        },
+        "data_description": {
+          "pvoutput_api_key": "From PVOutput Settings > API Settings. Leave blank to keep the saved key.",
+          "pvoutput_system_id": "The numeric system ID from PVOutput Settings."
+        }
+      }
+    },
+    "error": {
+      "pvoutput_missing": "Enter an API key and a numeric system ID.",
+      "pvoutput_invalid_auth": "PVOutput rejected the API key or system ID.",
+      "pvoutput_cannot_connect": "Could not reach PVOutput. Try again later."
     }
   }
 }

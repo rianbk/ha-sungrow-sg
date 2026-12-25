@@ -6,10 +6,14 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .const import DEFAULT_PORT, DOMAIN
+from .const import CONF_PVOUTPUT_API_KEY, CONF_PVOUTPUT_ENABLED, CONF_PVOUTPUT_SYSTEM_ID, DEFAULT_PORT, DOMAIN
+from .pvoutput import PVOutputAuthError, PVOutputClient, PVOutputError
 from .sungrow import ConnectionFailed, FrameError, ModbusError, SungrowClient
 from .sungrow.registers import DEVICE_TYPES
 
@@ -40,6 +44,11 @@ class SungrowConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> SungrowOptionsFlow:
+        return SungrowOptionsFlow()
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -64,3 +73,43 @@ class SungrowConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=self.add_suggested_values_to_schema(SCHEMA, user_input),
             errors=errors,
         )
+
+
+class SungrowOptionsFlow(OptionsFlow):
+    """PVOutput upload settings. The API key is checked against PVOutput before saving."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        current = dict(self.config_entry.options)
+        if user_input is not None:
+            if not user_input[CONF_PVOUTPUT_ENABLED]:
+                return self.async_create_entry(data={**current, CONF_PVOUTPUT_ENABLED: False})
+            api_key = user_input.get(CONF_PVOUTPUT_API_KEY) or current.get(CONF_PVOUTPUT_API_KEY)
+            system_id = str(user_input.get(CONF_PVOUTPUT_SYSTEM_ID, "")).strip()
+            if not api_key or not system_id.isdigit():
+                errors["base"] = "pvoutput_missing"
+            else:
+                client = PVOutputClient(async_get_clientsession(self.hass), api_key, system_id)
+                try:
+                    await client.get_system_name()
+                except PVOutputAuthError:
+                    errors["base"] = "pvoutput_invalid_auth"
+                except PVOutputError:
+                    errors["base"] = "pvoutput_cannot_connect"
+                else:
+                    return self.async_create_entry(
+                        data={
+                            CONF_PVOUTPUT_ENABLED: True,
+                            CONF_PVOUTPUT_API_KEY: api_key,
+                            CONF_PVOUTPUT_SYSTEM_ID: system_id,
+                        }
+                    )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PVOUTPUT_ENABLED, default=current.get(CONF_PVOUTPUT_ENABLED, False)): bool,
+                # Left blank to keep the saved key; never pre-filled, so it is not shown again.
+                vol.Optional(CONF_PVOUTPUT_API_KEY): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                vol.Optional(CONF_PVOUTPUT_SYSTEM_ID, default=current.get(CONF_PVOUTPUT_SYSTEM_ID, "")): str,
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

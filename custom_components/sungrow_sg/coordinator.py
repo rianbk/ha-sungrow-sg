@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from .sungrow import ConnectionFailed, FrameError, ModbusError, SungrowClient
 from .sungrow.registers import read_all
+
+if TYPE_CHECKING:
+    from .uploader import PVOutputUploader
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,12 +38,16 @@ class SungrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=DEFAULT_SCAN_INTERVAL,
         )
         self.client = SungrowClient(entry.data[CONF_HOST], entry.data[CONF_PORT])
+        self.last_read: datetime | None = None
+        self.uploader: PVOutputUploader | None = None
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await read_all(self.client)
+            data = await read_all(self.client)
         except (ConnectionFailed, ModbusError, FrameError, OSError, TimeoutError, EOFError, ValueError) as err:
             raise UpdateFailed(f"Error reading inverter: {err}") from err
+        self.last_read = dt_util.utcnow()
+        return data
 
     async def async_shutdown(self) -> None:
         await super().async_shutdown()
