@@ -6,19 +6,20 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .ampee import AMPEE
 from .const import (
-    CONF_OVERFLOWEV_ENABLED,
-    CONF_OVERFLOWEV_KEY,
     CONF_PVOUTPUT_API_KEY,
     CONF_PVOUTPUT_ENABLED,
     CONF_PVOUTPUT_SYSTEM_ID,
 )
 from .coordinator import SungrowConfigEntry, SungrowCoordinator
-from .overflowev import OverflowEVClient, OverflowEVPusher
+from .overflowev import OVERFLOWEV
+from .push import LivePusher, PushClient, PushService
 from .pvoutput import PVOutputClient
 from .uploader import PVOutputUploader
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
+PUSH_SERVICES: tuple[PushService, ...] = (OVERFLOWEV, AMPEE)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SungrowConfigEntry) -> bool:
@@ -35,10 +36,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowConfigEntry) -> b
         await coordinator.uploader.async_load()
         coordinator.uploader.start()
         entry.async_on_unload(coordinator.uploader.stop)
-    if options.get(CONF_OVERFLOWEV_ENABLED) and options.get(CONF_OVERFLOWEV_KEY):
-        push_client = OverflowEVClient(async_get_clientsession(hass), options[CONF_OVERFLOWEV_KEY])
-        coordinator.pusher = OverflowEVPusher(hass, entry, coordinator, push_client)
-        entry.async_on_unload(coordinator.pusher.start())
+    for service in PUSH_SERVICES:
+        if options.get(service.conf_enabled) and (key := options.get(service.conf_key)):
+            push_client = PushClient(async_get_clientsession(hass), service, key)
+            pusher = LivePusher(hass, entry, coordinator, service, push_client)
+            coordinator.pushers.append(pusher)
+            entry.async_on_unload(pusher.start())
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

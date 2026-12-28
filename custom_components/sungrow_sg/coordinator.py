@@ -17,7 +17,7 @@ from .sungrow import ConnectionFailed, FrameError, ModbusError, SungrowClient
 from .sungrow.registers import read_all
 
 if TYPE_CHECKING:
-    from .overflowev import OverflowEVPusher
+    from .push import LivePusher
     from .uploader import PVOutputUploader
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ class SungrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = SungrowClient(entry.data[CONF_HOST], entry.data[CONF_PORT])
         self.last_read: datetime | None = None
         self.uploader: PVOutputUploader | None = None
-        self.pusher: OverflowEVPusher | None = None
+        self.pushers: list[LivePusher] = []
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:

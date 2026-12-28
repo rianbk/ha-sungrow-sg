@@ -118,6 +118,14 @@
           "ok": "OK",
           "error": "Error"
         }
+      },
+      "ampee_status": {
+        "name": "Ampee status",
+        "state": {
+          "waiting": "Waiting",
+          "ok": "OK",
+          "error": "Error"
+        }
       }
     }
   },
@@ -127,7 +135,8 @@
         "title": "Upload settings",
         "menu_options": {
           "pvoutput": "PVOutput",
-          "overflowev": "OverflowEV"
+          "overflowev": "OverflowEV",
+          "ampee": "Ampee"
         }
       },
       "pvoutput": {
@@ -153,16 +162,27 @@
         "data_description": {
           "overflowev_key": "From OverflowEV Setup > Solar > Home push. Leave blank to keep the saved key."
         }
+      },
+      "ampee": {
+        "title": "Ampee push",
+        "description": "Send live solar, house and grid power to Ampee after every inverter reading, about every 20 seconds. Submitting sends the current reading to check the key.",
+        "data": {
+          "ampee_enabled": "Push to Ampee",
+          "ampee_key": "Push key"
+        },
+        "data_description": {
+          "ampee_key": "From Ampee Settings > Bring your own meter. Leave blank to keep the saved key."
+        }
       }
     },
     "error": {
       "pvoutput_missing": "Enter an API key and a numeric system ID.",
       "pvoutput_invalid_auth": "PVOutput rejected the API key or system ID.",
       "pvoutput_cannot_connect": "Could not reach PVOutput. Try again later.",
-      "overflowev_missing": "Enter an ingest key.",
-      "overflowev_no_reading": "There is no current inverter reading to test with. Try again shortly.",
-      "overflowev_invalid_auth": "OverflowEV rejected the ingest key.",
-      "overflowev_cannot_connect": "OverflowEV could not be reached or refused the reading. See the Home Assistant log for details."
+      "push_missing": "Enter a key.",
+      "push_no_reading": "There is no complete inverter reading to test with. Try again shortly.",
+      "push_invalid_auth": "The service rejected the key.",
+      "push_cannot_connect": "The service could not be reached or refused the reading. See the Home Assistant log for details."
     }
   }
 }
