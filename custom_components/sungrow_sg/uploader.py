@@ -83,6 +83,8 @@ class PVOutputUploader:
         if dt_util.utcnow() - read_at > MAX_DATA_AGE:
             return
         status = build_status(data, when, UPLOAD_INTERVAL_MINUTES)
+        if status is None:
+            return
         self.queue = [s for s in self.queue if (s["d"], s["t"]) != (status["d"], status["t"])]
         self.queue.append(status)
 

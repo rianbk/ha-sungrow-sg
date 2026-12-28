@@ -42,10 +42,10 @@ def test_block_sizes_fit_an_encrypted_read() -> None:
 
 def test_decode_kinds() -> None:
     words = {1: 0xFFFF, 2: 0xFFFF}
-    assert decode(Register("a", 1, Kind.U16), words) == 0xFFFF
     assert decode(Register("a", 1, Kind.S16), words) == -1
-    assert decode(Register("a", 1, Kind.U32), words) == 0xFFFFFFFF
     assert decode(Register("a", 1, Kind.S32), words) == -1
+    assert decode(Register("a", 1, Kind.U16), {1: 0xFFFE}) == 0xFFFE
+    assert decode(Register("a", 1, Kind.U32), {1: 0xFFFE, 2: 0xFFFF}) == 0xFFFFFFFE
     assert decode(Register("a", 1, Kind.U16, 0.1), {1: 456}) == 45.6
 
 
@@ -83,3 +83,42 @@ async def test_read_all_reads_each_block() -> None:
     data = await read_all(client)
     assert [c.args for c in client.read_input.call_args_list] == [(start - 1, count) for start, count in BLOCKS]
     assert data["serial_number"] == "A0000000001"
+
+
+def test_no_value_markers_decode_to_none() -> None:
+    assert decode(Register("a", 1, Kind.U16, 0.1), {1: 0xFFFF}) is None
+    assert decode(Register("a", 1, Kind.S16, 0.1), {1: 0x7FFF}) is None
+    assert decode(Register("a", 1, Kind.U32, 0.1), {1: 0xFFFF, 2: 0xFFFF}) is None
+    assert decode(Register("a", 1, Kind.S32), {1: 0xFFFF, 2: 0x7FFF}) is None
+
+
+def test_interpret_meter_block_without_values() -> None:
+    """The glitch seen on 25 and 28/12/2026: every meter value missing for one poll."""
+    words = sample()
+    for number in (5083, 5091):
+        words.update({number: 0xFFFF, number + 1: 0x7FFF})
+    for number in range(5093, 5105):
+        words[number] = 0xFFFF
+    data = interpret(words)
+    missing = {key for key, value in data.items() if value is None}
+    assert missing == {
+        "meter_power",
+        "load_power",
+        "grid_import_power",
+        "grid_export_power",
+        "daily_export",
+        "total_export",
+        "daily_import",
+        "total_import",
+        "daily_direct_consumption",
+        "total_direct_consumption",
+    }
+
+
+def test_interpret_every_value_missing() -> None:
+    markers = {Kind.U16: [0xFFFF], Kind.S16: [0x7FFF], Kind.U32: [0xFFFF, 0xFFFF], Kind.S32: [0xFFFF, 0x7FFF]}
+    words = sample()
+    for reg in REGISTERS:
+        if reg.kind is not Kind.TEXT:
+            words.update({reg.number + i: w for i, w in enumerate(markers[reg.kind])})
+    assert {key for key, value in interpret(words).items() if value is not None} == {"serial_number"}

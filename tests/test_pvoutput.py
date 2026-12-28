@@ -48,6 +48,14 @@ def test_build_status() -> None:
     }
 
 
+def test_build_status_leaves_out_missing_values() -> None:
+    when = datetime(2026, 12, 25, 16, 47, 20)
+    meter = {"load_power": None, "daily_import": None, "daily_direct_consumption": None}
+    status = build_status({**DATA, **meter}, when)
+    assert status == {"d": "20261225", "t": "16:45", "v1": "45600", "v2": "553", "v6": "235.2"}
+    assert build_status({**DATA, **meter, "daily_yield": None, "active_power": None}, when) is None
+
+
 async def test_client(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     client = PVOutputClient(async_get_clientsession(hass), "k", "12345")
     aioclient_mock.post(GET_SYSTEM_URL, text="My Solar,8000,4000;...")

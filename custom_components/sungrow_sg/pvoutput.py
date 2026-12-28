@@ -44,20 +44,28 @@ class PVOutputRejected(PVOutputError):
     """PVOutput answered but refused the data itself (HTTP 400): retrying will not help."""
 
 
-def build_status(data: dict[str, Any], when: datetime, interval_minutes: int = 5) -> dict[str, str]:
-    """Build Add Status parameters from one coordinator reading, at local time `when`."""
+def build_status(data: dict[str, Any], when: datetime, interval_minutes: int = 5) -> dict[str, str] | None:
+    """Build Add Status parameters from one coordinator reading, at local time `when`.
+
+    Values the inverter did not report are left out. PVOutput needs at least one of v1 to v4,
+    so the result is None if all of those are missing.
+    """
     minute = when.minute - when.minute % interval_minutes
-    status = {
-        "d": when.strftime("%Y%m%d"),
-        "t": f"{when.hour:02d}:{minute:02d}",
-        "v1": str(round(float(data["daily_yield"]) * 1000)),
-        "v2": str(int(data["active_power"])),
-        "v4": str(max(int(data["load_power"]), 0)),
-        "v6": f"{float(data['grid_voltage']):.1f}",
-    }
-    consumption = float(data["daily_direct_consumption"]) + float(data["daily_import"])
-    status["v3"] = str(round(consumption * 1000))
-    return status
+    values: dict[str, str] = {}
+    if (generated := data["daily_yield"]) is not None:
+        values["v1"] = str(round(float(generated) * 1000))
+    if (power := data["active_power"]) is not None:
+        values["v2"] = str(int(power))
+    direct, imported = data["daily_direct_consumption"], data["daily_import"]
+    if direct is not None and imported is not None:
+        values["v3"] = str(round((float(direct) + float(imported)) * 1000))
+    if (load := data["load_power"]) is not None:
+        values["v4"] = str(max(int(load), 0))
+    if not values:
+        return None
+    if (voltage := data["grid_voltage"]) is not None:
+        values["v6"] = f"{float(voltage):.1f}"
+    return {"d": when.strftime("%Y%m%d"), "t": f"{when.hour:02d}:{minute:02d}", **values}
 
 
 class PVOutputClient:

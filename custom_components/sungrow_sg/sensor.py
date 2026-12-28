@@ -124,10 +124,11 @@ async def async_setup_entry(
 def _device_info(coordinator: SungrowCoordinator) -> DeviceInfo:
     data = coordinator.data
     serial = str(data["serial_number"])
+    code = data["device_type_code"]
     return DeviceInfo(
         identifiers={(DOMAIN, serial)},
         manufacturer="Sungrow",
-        model=data.get("device_model") or f"Unknown ({data['device_type_code']:#06x})",
+        model=data.get("device_model") or ("Unknown" if code is None else f"Unknown ({code:#06x})"),
         name=coordinator.config_entry.title,
         serial_number=serial,
     )

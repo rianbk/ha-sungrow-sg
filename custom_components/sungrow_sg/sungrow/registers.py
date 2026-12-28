@@ -7,6 +7,9 @@ checked against a live SG8K-D, including these cross-checks:
 * daily yield = daily export + daily direct consumption
 * total yield = total export + total direct consumption
 * load power = active power + meter power (meter power is positive when importing)
+
+The inverter marks a value it does not have with the largest number of its type. The whole
+meter block does this for a single poll now and then (seen on 25 and 28/12/2026).
 """
 
 from __future__ import annotations
@@ -86,22 +89,24 @@ WORK_STATES = {
     0x2500: "communication_fault",
 }
 
+# Raw words meaning "no value", by type.
+NO_VALUE = {Kind.U16: 0xFFFF, Kind.S16: 0x7FFF, Kind.U32: 0xFFFFFFFF, Kind.S32: 0x7FFFFFFF}
+
 DEVICE_TYPES = {0x0122: "SG3K-D", 0x0126: "SG5K-D", 0x2403: "SG8K-D"}
 
 
-def decode(reg: Register, words: dict[int, int]) -> int | float | str:
-    """Decode one register from a {register number: word} map."""
+def decode(reg: Register, words: dict[int, int]) -> int | float | str | None:
+    """Decode one register from a {register number: word} map; None if the inverter has no value."""
     w = [words[reg.number + i] for i in range(reg.length)]
     if reg.kind is Kind.TEXT:
         return b"".join(x.to_bytes(2, "big") for x in w).decode("ascii", "replace").strip("\x00 ")
-    if reg.kind is Kind.U16:
-        raw = w[0]
-    elif reg.kind is Kind.S16:
-        raw = (w[0] ^ 0x8000) - 0x8000
-    else:
-        raw = w[0] | (w[1] << 16)
-        if reg.kind is Kind.S32:
-            raw = (raw ^ 0x80000000) - 0x80000000
+    raw = w[0] if reg.length == 1 else w[0] | (w[1] << 16)
+    if raw == NO_VALUE[reg.kind]:
+        return None
+    if reg.kind is Kind.S16:
+        raw = (raw ^ 0x8000) - 0x8000
+    elif reg.kind is Kind.S32:
+        raw = (raw ^ 0x80000000) - 0x80000000
     if reg.scale == 1:
         return raw
     return round(raw * reg.scale, 3)
@@ -110,11 +115,12 @@ def decode(reg: Register, words: dict[int, int]) -> int | float | str:
 def interpret(words: dict[int, int]) -> dict[str, int | float | str | None]:
     """Turn raw words into named values, with derived grid import/export power."""
     data: dict[str, int | float | str | None] = {r.key: decode(r, words) for r in REGISTERS}
-    data["device_model"] = DEVICE_TYPES.get(int(data["device_type_code"]))
-    data["work_state"] = WORK_STATES.get(int(data["work_state"]), f"unknown_{int(data['work_state']):#06x}")
-    meter = int(data["meter_power"])
-    data["grid_import_power"] = max(meter, 0)
-    data["grid_export_power"] = max(-meter, 0)
+    data["device_model"] = DEVICE_TYPES.get(data["device_type_code"])
+    if (state := data["work_state"]) is not None:
+        data["work_state"] = WORK_STATES.get(state, f"unknown_{state:#06x}")
+    meter = data["meter_power"]
+    data["grid_import_power"] = None if meter is None else max(meter, 0)
+    data["grid_export_power"] = None if meter is None else max(-meter, 0)
     return data
 
 
