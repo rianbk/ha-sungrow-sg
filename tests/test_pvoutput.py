@@ -95,10 +95,16 @@ async def _entry(hass: HomeAssistant, options: dict | None = None) -> MockConfig
     return entry
 
 
+async def _open_form(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    return await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "pvoutput"})
+
+
 async def test_options_enable_validates_and_reloads(hass: HomeAssistant) -> None:
     entry = await _entry(hass)
     assert entry.runtime_data.uploader is None
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await _open_form(hass, entry)
     assert result["type"] is FlowResultType.FORM
     with patch(GET_NAME, AsyncMock(return_value="My Solar")), patch(READ_ALL, AsyncMock(return_value=DATA)):
         result = await hass.config_entries.options.async_configure(result["flow_id"], OPTIONS)
@@ -115,7 +121,7 @@ async def test_options_enable_validates_and_reloads(hass: HomeAssistant) -> None
 )
 async def test_options_errors(hass: HomeAssistant, error: Exception, reason: str) -> None:
     entry = await _entry(hass)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await _open_form(hass, entry)
     with patch(GET_NAME, AsyncMock(side_effect=error)):
         result = await hass.config_entries.options.async_configure(result["flow_id"], OPTIONS)
     assert result["errors"] == {"base": reason}
@@ -123,7 +129,7 @@ async def test_options_errors(hass: HomeAssistant, error: Exception, reason: str
 
 async def test_options_missing_values(hass: HomeAssistant) -> None:
     entry = await _entry(hass)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await _open_form(hass, entry)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_PVOUTPUT_ENABLED: True, CONF_PVOUTPUT_SYSTEM_ID: "abc"}
     )
@@ -132,7 +138,7 @@ async def test_options_missing_values(hass: HomeAssistant) -> None:
 
 async def test_options_blank_key_keeps_saved_key_and_disable(hass: HomeAssistant) -> None:
     entry = await _entry(hass, OPTIONS)
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await _open_form(hass, entry)
     with patch(GET_NAME, AsyncMock(return_value="My Solar")), patch(READ_ALL, AsyncMock(return_value=DATA)):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {CONF_PVOUTPUT_ENABLED: True, CONF_PVOUTPUT_SYSTEM_ID: "54321"}
@@ -141,7 +147,7 @@ async def test_options_blank_key_keeps_saved_key_and_disable(hass: HomeAssistant
     assert entry.options[CONF_PVOUTPUT_API_KEY] == "test-key"
     assert entry.options[CONF_PVOUTPUT_SYSTEM_ID] == "54321"
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await _open_form(hass, entry)
     with patch(READ_ALL, AsyncMock(return_value=DATA)):
         result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_PVOUTPUT_ENABLED: False})
         await hass.async_block_till_done()

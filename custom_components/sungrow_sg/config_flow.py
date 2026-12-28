@@ -6,18 +6,29 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
-from .const import CONF_PVOUTPUT_API_KEY, CONF_PVOUTPUT_ENABLED, CONF_PVOUTPUT_SYSTEM_ID, DEFAULT_PORT, DOMAIN
+from .const import (
+    CONF_OVERFLOWEV_ENABLED,
+    CONF_OVERFLOWEV_KEY,
+    CONF_PVOUTPUT_API_KEY,
+    CONF_PVOUTPUT_ENABLED,
+    CONF_PVOUTPUT_SYSTEM_ID,
+    DEFAULT_PORT,
+    DOMAIN,
+)
+from .overflowev import OverflowEVAuthError, OverflowEVClient, OverflowEVError, build_payload
 from .pvoutput import PVOutputAuthError, PVOutputClient, PVOutputError
 from .sungrow import ConnectionFailed, FrameError, ModbusError, SungrowClient
 from .sungrow.registers import DEVICE_TYPES
 
 _LOGGER = logging.getLogger(__name__)
+
+PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 SCHEMA = vol.Schema(
     {
@@ -76,9 +87,12 @@ class SungrowConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class SungrowOptionsFlow(OptionsFlow):
-    """PVOutput upload settings. The API key is checked against PVOutput before saving."""
+    """Upload settings, one form per service. Keys are checked with the service before saving."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["pvoutput", "overflowev"])
+
+    async def async_step_pvoutput(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         current = dict(self.config_entry.options)
         if user_input is not None:
@@ -99,6 +113,7 @@ class SungrowOptionsFlow(OptionsFlow):
                 else:
                     return self.async_create_entry(
                         data={
+                            **current,
                             CONF_PVOUTPUT_ENABLED: True,
                             CONF_PVOUTPUT_API_KEY: api_key,
                             CONF_PVOUTPUT_SYSTEM_ID: system_id,
@@ -108,8 +123,47 @@ class SungrowOptionsFlow(OptionsFlow):
             {
                 vol.Required(CONF_PVOUTPUT_ENABLED, default=current.get(CONF_PVOUTPUT_ENABLED, False)): bool,
                 # Left blank to keep the saved key; never pre-filled, so it is not shown again.
-                vol.Optional(CONF_PVOUTPUT_API_KEY): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                vol.Optional(CONF_PVOUTPUT_API_KEY): PASSWORD,
                 vol.Optional(CONF_PVOUTPUT_SYSTEM_ID, default=current.get(CONF_PVOUTPUT_SYSTEM_ID, "")): str,
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        return self.async_show_form(step_id="pvoutput", data_schema=schema, errors=errors)
+
+    async def async_step_overflowev(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        current = dict(self.config_entry.options)
+        if user_input is not None:
+            if not user_input[CONF_OVERFLOWEV_ENABLED]:
+                return self.async_create_entry(data={**current, CONF_OVERFLOWEV_ENABLED: False})
+            key = (user_input.get(CONF_OVERFLOWEV_KEY) or "").strip() or current.get(CONF_OVERFLOWEV_KEY)
+            if not key:
+                errors["base"] = "overflowev_missing"
+            elif (payload := self._live_payload()) is None:
+                errors["base"] = "overflowev_no_reading"
+            else:
+                # There is no separate key check, so the test is a push of the current reading.
+                try:
+                    await OverflowEVClient(async_get_clientsession(self.hass), key).push(payload)
+                except OverflowEVAuthError:
+                    errors["base"] = "overflowev_invalid_auth"
+                except OverflowEVError as err:
+                    _LOGGER.warning("OverflowEV test push failed: %s", err)
+                    errors["base"] = "overflowev_cannot_connect"
+                else:
+                    return self.async_create_entry(
+                        data={**current, CONF_OVERFLOWEV_ENABLED: True, CONF_OVERFLOWEV_KEY: key}
+                    )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_OVERFLOWEV_ENABLED, default=current.get(CONF_OVERFLOWEV_ENABLED, False)): bool,
+                vol.Optional(CONF_OVERFLOWEV_KEY): PASSWORD,  # never pre-filled, as above
+            }
+        )
+        return self.async_show_form(step_id="overflowev", data_schema=schema, errors=errors)
+
+    def _live_payload(self) -> dict[str, int | str] | None:
+        """The current reading as a push body, or None without a good one."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return None
+        coordinator = self.config_entry.runtime_data
+        return build_payload(coordinator.data) if coordinator.last_update_success else None

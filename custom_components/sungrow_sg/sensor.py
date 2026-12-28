@@ -27,6 +27,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SungrowConfigEntry, SungrowCoordinator
+from .overflowev import STATUSES
 from .sungrow.registers import WORK_STATES
 
 
@@ -118,6 +119,8 @@ async def async_setup_entry(
     entities: list[SensorEntity] = [SungrowSensor(coordinator, description) for description in SENSORS]
     if coordinator.uploader is not None:
         entities.append(PVOutputLastUploadSensor(coordinator))
+    if coordinator.pusher is not None:
+        entities.append(OverflowEVStatusSensor(coordinator))
     async_add_entities(entities)
 
 
@@ -181,3 +184,35 @@ class PVOutputLastUploadSensor(CoordinatorEntity[SungrowCoordinator], SensorEnti
     def extra_state_attributes(self) -> dict[str, str | int | None]:
         assert self.coordinator.uploader is not None
         return {"last_error": self.coordinator.uploader.last_error, "queued": len(self.coordinator.uploader.queue)}
+
+
+class OverflowEVStatusSensor(CoordinatorEntity[SungrowCoordinator], SensorEntity):
+    """Whether the latest push to OverflowEV worked; the error, if any, as an attribute.
+
+    A status rather than a time: a timestamp would write a new state on every poll.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "overflowev_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATUSES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: SungrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.data['serial_number']}_overflowev_status"
+        self._attr_device_info = _device_info(coordinator)
+
+    @property
+    def available(self) -> bool:
+        return True  # reflects the push, not whether the inverter answered the last poll
+
+    @property
+    def native_value(self) -> str:
+        assert self.coordinator.pusher is not None
+        return self.coordinator.pusher.status
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        assert self.coordinator.pusher is not None
+        return {"last_error": self.coordinator.pusher.last_error}

@@ -110,12 +110,27 @@
       },
       "pvoutput_last_upload": {
         "name": "PVOutput last upload"
+      },
+      "overflowev_status": {
+        "name": "OverflowEV status",
+        "state": {
+          "waiting": "Waiting",
+          "ok": "OK",
+          "error": "Error"
+        }
       }
     }
   },
   "options": {
     "step": {
       "init": {
+        "title": "Upload settings",
+        "menu_options": {
+          "pvoutput": "PVOutput",
+          "overflowev": "OverflowEV"
+        }
+      },
+      "pvoutput": {
         "title": "PVOutput upload",
         "description": "Upload a status to PVOutput every 5 minutes: today's energy and power for generation and consumption, and grid voltage.",
         "data": {
@@ -127,12 +142,27 @@
           "pvoutput_api_key": "From PVOutput Settings > API Settings. Leave blank to keep the saved key.",
           "pvoutput_system_id": "The numeric system ID from PVOutput Settings."
         }
+      },
+      "overflowev": {
+        "title": "OverflowEV push",
+        "description": "Send live solar, house and grid power to OverflowEV after every inverter reading, about every 20 seconds. Submitting sends the current reading to check the key.",
+        "data": {
+          "overflowev_enabled": "Push to OverflowEV",
+          "overflowev_key": "Ingest key"
+        },
+        "data_description": {
+          "overflowev_key": "From OverflowEV Setup > Solar > Home push. Leave blank to keep the saved key."
+        }
       }
     },
     "error": {
       "pvoutput_missing": "Enter an API key and a numeric system ID.",
       "pvoutput_invalid_auth": "PVOutput rejected the API key or system ID.",
-      "pvoutput_cannot_connect": "Could not reach PVOutput. Try again later."
+      "pvoutput_cannot_connect": "Could not reach PVOutput. Try again later.",
+      "overflowev_missing": "Enter an ingest key.",
+      "overflowev_no_reading": "There is no current inverter reading to test with. Try again shortly.",
+      "overflowev_invalid_auth": "OverflowEV rejected the ingest key.",
+      "overflowev_cannot_connect": "OverflowEV could not be reached or refused the reading. See the Home Assistant log for details."
     }
   }
 }
