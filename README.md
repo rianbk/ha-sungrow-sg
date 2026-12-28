@@ -17,5 +17,9 @@ Optional. In **Settings > Devices & services > Sungrow SG > Configure**, turn on
 **Upload to PVOutput** and enter your API key and system ID. Every 5 minutes, on the clock,
 the integration uploads today's generation (v1) and consumption (v3) energy, generation (v2)
 and consumption (v4) power, and grid voltage (v6). Nothing is uploaded while the inverter is
-unreachable, for example overnight. The **PVOutput last upload** diagnostic sensor shows when
-the last upload succeeded, with the last error as an attribute.
+unreachable. The **PVOutput last upload** diagnostic sensor shows when the last upload
+succeeded, with the last error and the number of queued statuses as attributes.
+
+Uploads are store and forward: if PVOutput or the internet can't be reached, statuses are
+queued (and kept across restarts) and sent later in batches of up to 30, oldest first.
+PVOutput only accepts statuses up to 14 days old, so anything older than 13 days is dropped.

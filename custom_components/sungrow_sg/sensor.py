@@ -177,6 +177,6 @@ class PVOutputLastUploadSensor(CoordinatorEntity[SungrowCoordinator], SensorEnti
         return self.coordinator.uploader.last_upload
 
     @property
-    def extra_state_attributes(self) -> dict[str, str | None]:
+    def extra_state_attributes(self) -> dict[str, str | int | None]:
         assert self.coordinator.uploader is not None
-        return {"last_error": self.coordinator.uploader.last_error}
+        return {"last_error": self.coordinator.uploader.last_error, "queued": len(self.coordinator.uploader.queue)}

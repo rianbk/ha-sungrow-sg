@@ -24,7 +24,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SungrowConfigEntry) -> b
         client = PVOutputClient(
             async_get_clientsession(hass), options[CONF_PVOUTPUT_API_KEY], options[CONF_PVOUTPUT_SYSTEM_ID]
         )
-        coordinator.uploader = PVOutputUploader(hass, coordinator, client)
+        coordinator.uploader = PVOutputUploader(hass, coordinator, client, entry.entry_id)
+        await coordinator.uploader.async_load()
         coordinator.uploader.start()
         entry.async_on_unload(coordinator.uploader.stop)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))

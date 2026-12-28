@@ -9,6 +9,11 @@ API facts (pvoutput.org/help/api_specification.html, Add Status service):
   v4 power consumption (W), v5 temperature (°C), v6 voltage (V). Without c1, v1 and v3
   are today's energy, not lifetime totals.
 * 60 requests per hour (300 with a donation account). Success: "OK 200: Added Status".
+
+Add Batch Status: POST addbatchstatus.jsp with data = statuses separated by ";", fields
+separated by "," in the order d, t, v1, v2, v3, v4, v5, v6 ("-1" for a skipped field), at
+most 30 per request. The reply lists each status as "d,t,flag" separated by ";": 1 means
+added, 0 means it added or updated nothing.
 """
 
 from __future__ import annotations
@@ -19,7 +24,10 @@ from typing import Any
 import aiohttp
 
 ADD_STATUS_URL = "https://pvoutput.org/service/r2/addstatus.jsp"
+ADD_BATCH_STATUS_URL = "https://pvoutput.org/service/r2/addbatchstatus.jsp"
 GET_SYSTEM_URL = "https://pvoutput.org/service/r2/getsystem.jsp"
+MAX_BATCH = 30
+BATCH_FIELDS = ("d", "t", "v1", "v2", "v3", "v4", "v5", "v6")
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 
 
@@ -29,6 +37,10 @@ class PVOutputError(Exception):
 
 class PVOutputAuthError(PVOutputError):
     """The API key or system ID was rejected."""
+
+
+class PVOutputRejected(PVOutputError):
+    """PVOutput answered but refused the data itself (HTTP 400): retrying will not help."""
 
 
 def build_status(data: dict[str, Any], when: datetime, interval_minutes: int = 5) -> dict[str, str]:
@@ -63,6 +75,8 @@ class PVOutputClient:
             raise PVOutputError(f"cannot reach PVOutput: {err!r}") from err
         if status == 401:
             raise PVOutputAuthError(text or "unauthorised")
+        if status == 400:
+            raise PVOutputRejected(f"HTTP 400: {text[:200]}")
         if status != 200:
             raise PVOutputError(f"HTTP {status}: {text[:200]}")
         return text
@@ -74,3 +88,16 @@ class PVOutputClient:
 
     async def add_status(self, status: dict[str, str]) -> None:
         await self._post(ADD_STATUS_URL, status)
+
+    async def add_batch_status(self, statuses: list[dict[str, str]]) -> dict[tuple[str, str], bool]:
+        """Send up to MAX_BATCH statuses; return {(d, t): added} for each one PVOutput reported."""
+        if not 1 <= len(statuses) <= MAX_BATCH:
+            raise ValueError(f"a batch holds 1..{MAX_BATCH} statuses, got {len(statuses)}")
+        data = ";".join(",".join(status.get(field, "-1") for field in BATCH_FIELDS) for status in statuses)
+        text = await self._post(ADD_BATCH_STATUS_URL, {"data": data})
+        results: dict[tuple[str, str], bool] = {}
+        for item in text.split(";"):
+            parts = item.strip().split(",")
+            if len(parts) >= 3:
+                results[(parts[0], parts[1])] = parts[2].strip() == "1"
+        return results
