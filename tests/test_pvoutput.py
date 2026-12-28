@@ -197,7 +197,7 @@ async def test_client_batch(hass: HomeAssistant, aioclient_mock: AiohttpClientMo
     aioclient_mock.post(ADD_BATCH_STATUS_URL, text="20261227,23:00,1;20261227,23:05,0")
     assert await client.add_batch_status(statuses) == {("20261227", "23:00"): True, ("20261227", "23:05"): False}
     assert aioclient_mock.mock_calls[-1][2] == {
-        "data": "20261227,23:00,0,0,500,700,-1,240.1;20261227,23:05,0,0,560,710,-1,240.0"
+        "data": "20261227,23:00,0,0,500,700,,240.1;20261227,23:05,0,0,560,710,,240.0"
     }
     with pytest.raises(ValueError):
         await client.add_batch_status([])
@@ -291,6 +291,7 @@ async def test_queue_survives_restart(hass: HomeAssistant, hass_storage: dict) -
     uploader = entry.runtime_data.uploader
     with patch.object(uploader.client, "add_status", AsyncMock(side_effect=PVOutputError("offline"))):
         await uploader.async_upload(_at(0))
+    uploader.stop()  # the time jump must not land on a real upload slot
     with patch(READ_ALL, AsyncMock(return_value=DATA)):
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))  # let the delayed save run
         await hass.async_block_till_done()

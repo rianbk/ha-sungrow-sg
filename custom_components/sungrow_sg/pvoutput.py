@@ -11,9 +11,10 @@ API facts (pvoutput.org/help/api_specification.html, Add Status service):
 * 60 requests per hour (300 with a donation account). Success: "OK 200: Added Status".
 
 Add Batch Status: POST addbatchstatus.jsp with data = statuses separated by ";", fields
-separated by "," in the order d, t, v1, v2, v3, v4, v5, v6 ("-1" for a skipped field), at
+separated by "," in the order d, t, v1, v2, v3, v4, v5, v6, at
 most 30 per request. The reply lists each status as "d,t,flag" separated by ";": 1 means
-added, 0 means it added or updated nothing.
+added, 0 means it added or updated nothing. A skipped field is left empty: PVOutput's
+examples use "-1", but it stores that as a value (seen as a -1.0 C temperature on 28/12/2026).
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ class PVOutputClient:
         """Send up to MAX_BATCH statuses; return {(d, t): added} for each one PVOutput reported."""
         if not 1 <= len(statuses) <= MAX_BATCH:
             raise ValueError(f"a batch holds 1..{MAX_BATCH} statuses, got {len(statuses)}")
-        data = ";".join(",".join(status.get(field, "-1") for field in BATCH_FIELDS) for status in statuses)
+        data = ";".join(",".join(status.get(field, "") for field in BATCH_FIELDS) for status in statuses)
         text = await self._post(ADD_BATCH_STATUS_URL, {"data": data})
         results: dict[tuple[str, str], bool] = {}
         for item in text.split(";"):
